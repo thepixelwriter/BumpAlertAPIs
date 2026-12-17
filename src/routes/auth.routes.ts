@@ -1,23 +1,32 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
 import { OAuth2Client } from 'google-auth-library';
 import { pool } from '../db/sqlite';
 import { ApiError } from '../middleware/error-handler';
 import { asyncHandler } from '../middleware/async-handler';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, type AuthenticatedRequest } from '../middleware/auth';
 import { hashPassword, createResetToken, hashToken, signToken, comparePassword, getPasswordVersion } from '../utils/security';
+import { usernameSchema, usernameStem } from '../utils/username';
 import { env } from '../config/env';
 
 const registerSchema = z.object({
   name: z.string().trim().min(2).max(100),
+  username: usernameSchema.optional(),
   email: z.string().trim().email(),
   password: z.string().min(8).max(128),
 });
 
 const loginSchema = z.object({
-  email: z.string().trim().email(),
+  identifier: z.string().trim().min(3).max(320).optional(),
+  email: z.string().trim().email().optional(),
   password: z.string().min(8).max(128),
+}).refine((value) => !!value.identifier || !!value.email, {
+  path: ['identifier'],
+  message: 'Enter your username or email.',
 });
+
+const usernameUpdateSchema = z.object({ username: usernameSchema });
 
 const forgotPasswordSchema = z.object({
   email: z.string().trim().email(),
@@ -41,10 +50,38 @@ router.get('/session', requireAuth, (_req, res) => {
   res.json({ valid: true });
 });
 
-function toUserResponse(user: Record<string, any>) {
+interface AuthUserRow {
+  id: string;
+  name: string;
+  username: string;
+  email: string;
+  provider: string;
+  google_id: string | null;
+  avatar_url: string | null;
+  password_hash: string | null;
+}
+
+async function createAvailableUsername(seed: string): Promise<string> {
+  const stem = usernameStem(seed);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const suffix = randomUUID().replace(/-/g, '').slice(0, 8);
+    const username = `${stem.slice(0, 21)}_${suffix}`;
+    const existing = await pool.query<{ id: string }>(
+      'SELECT id FROM users WHERE username = $1 COLLATE NOCASE',
+      [username],
+    );
+    if (existing.rows.length === 0) {
+      return username;
+    }
+  }
+  throw new Error('Unable to allocate a unique username.');
+}
+
+function toUserResponse(user: AuthUserRow) {
   return {
     id: user.id,
     name: user.name,
+    username: user.username,
     email: user.email,
     provider: user.provider,
     googleId: user.google_id ?? null,
@@ -54,21 +91,35 @@ function toUserResponse(user: Record<string, any>) {
 
 router.post('/register', asyncHandler(async (req, res) => {
   const payload = registerSchema.parse(req.body);
+  const username = payload.username ?? await createAvailableUsername(payload.name);
 
-  const existing = await pool.query('SELECT id FROM users WHERE email = $1', [payload.email.toLowerCase()]);
-  if (existing.rows.length > 0) {
+  const existingEmail = await pool.query<{ id: string }>(
+    'SELECT id FROM users WHERE email = $1',
+    [payload.email.toLowerCase()],
+  );
+  if (existingEmail.rows.length > 0) {
     throw new ApiError(409, 'An account already exists for this email');
+  }
+  const existingUsername = await pool.query<{ id: string }>(
+    'SELECT id FROM users WHERE username = $1 COLLATE NOCASE',
+    [username],
+  );
+  if (existingUsername.rows.length > 0) {
+    throw new ApiError(409, 'That username is already taken.');
   }
 
   const passwordHash = hashPassword(payload.password);
-  const userResult = await pool.query(
-    `INSERT INTO users (name, email, password_hash, provider)
-     VALUES ($1, $2, $3, 'local')
-     RETURNING id, name, email, provider, google_id, avatar_url, password_hash`,
-    [payload.name.trim(), payload.email.toLowerCase(), passwordHash],
+  const userResult = await pool.query<AuthUserRow>(
+    `INSERT INTO users (name, username, email, password_hash, provider)
+     VALUES ($1, $2, $3, $4, 'local')
+     RETURNING id, name, username, email, provider, google_id, avatar_url, password_hash`,
+    [payload.name.trim(), username, payload.email.toLowerCase(), passwordHash],
   );
 
   const user = userResult.rows[0];
+  if (!user) {
+    throw new Error('The new account was not returned after registration.');
+  }
   const token = signToken({
     userId: user.id,
     email: user.email,
@@ -81,16 +132,21 @@ router.post('/register', asyncHandler(async (req, res) => {
 
 router.post('/login', asyncHandler(async (req, res) => {
   const payload = loginSchema.parse(req.body);
+  const identifier = payload.identifier ?? payload.email ?? '';
+  const isEmail = !identifier.startsWith('@') && identifier.includes('@');
+  const loginValue = isEmail
+    ? identifier.toLowerCase()
+    : usernameSchema.parse(identifier.replace(/^@/, ''));
 
-  const userResult = await pool.query(
-    `SELECT id, name, email, password_hash, provider, google_id, avatar_url
-     FROM users WHERE email = $1`,
-    [payload.email.toLowerCase()],
+  const userResult = await pool.query<AuthUserRow>(
+    `SELECT id, name, username, email, password_hash, provider, google_id, avatar_url
+     FROM users WHERE ${isEmail ? 'email = $1' : 'username = $1 COLLATE NOCASE'}`,
+    [loginValue],
   );
 
   const user = userResult.rows[0];
   if (!user || !user.password_hash || !comparePassword(payload.password, user.password_hash)) {
-    throw new ApiError(401, 'Invalid email or password');
+    throw new ApiError(401, 'Invalid username/email or password');
   }
 
   const token = signToken({
@@ -123,29 +179,33 @@ router.post('/google', asyncHandler(async (req, res) => {
   const name = payload.name ?? googleUser.name ?? 'Google User';
   const avatarUrl = payload.avatarUrl ?? googleUser.picture ?? null;
 
-  let userResult = await pool.query(
-    `SELECT id, name, email, provider, google_id, avatar_url, password_hash FROM users WHERE email = $1`,
+  let userResult = await pool.query<AuthUserRow>(
+    `SELECT id, name, username, email, provider, google_id, avatar_url, password_hash FROM users WHERE email = $1`,
     [email],
   );
 
   if (userResult.rows.length === 0) {
+    const username = await createAvailableUsername(name);
     userResult = await pool.query(
-      `INSERT INTO users (name, email, provider, google_id, avatar_url)
-       VALUES ($1, $2, 'google', $3, $4)
-       RETURNING id, name, email, provider, google_id, avatar_url, password_hash`,
-      [name, email, googleUser.sub, avatarUrl],
+      `INSERT INTO users (name, username, email, provider, google_id, avatar_url)
+       VALUES ($1, $2, $3, 'google', $4, $5)
+       RETURNING id, name, username, email, provider, google_id, avatar_url, password_hash`,
+      [name, username, email, googleUser.sub, avatarUrl],
     );
   } else {
     userResult = await pool.query(
        `UPDATE users
          SET name = $1, google_id = COALESCE(google_id, $2), avatar_url = COALESCE($3, avatar_url), updated_at = CURRENT_TIMESTAMP
        WHERE email = $4
-       RETURNING id, name, email, provider, google_id, avatar_url, password_hash`,
+       RETURNING id, name, username, email, provider, google_id, avatar_url, password_hash`,
       [name, googleUser.sub, avatarUrl, email],
     );
   }
 
   const user = userResult.rows[0];
+  if (!user) {
+    throw new Error('The Google account was not returned after authentication.');
+  }
   const token = signToken({
     userId: user.id,
     email: user.email,
@@ -153,6 +213,35 @@ router.post('/google', asyncHandler(async (req, res) => {
     passwordVersion: getPasswordVersion(user.password_hash),
   });
   res.json({ token, user: toUserResponse(user) });
+}));
+
+router.patch('/username', requireAuth, asyncHandler(async (req, res) => {
+  const payload = usernameUpdateSchema.parse(req.body);
+  const authenticatedRequest = req as AuthenticatedRequest;
+  const user = authenticatedRequest.user;
+  if (!user) {
+    throw new ApiError(401, 'Authentication required');
+  }
+
+  const existing = await pool.query<{ id: string }>(
+    'SELECT id FROM users WHERE username = $1 COLLATE NOCASE AND id != $2',
+    [payload.username, user.id],
+  );
+  if (existing.rows.length > 0) {
+    throw new ApiError(409, 'That username is already taken.');
+  }
+
+  const result = await pool.query<{ username: string }>(
+    `UPDATE users SET username = $1, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2
+     RETURNING username`,
+    [payload.username, user.id],
+  );
+  const updatedUser = result.rows[0];
+  if (!updatedUser) {
+    throw new ApiError(404, 'Account not found.');
+  }
+  res.json({ username: updatedUser.username });
 }));
 
 router.post('/forgot-password', asyncHandler(async (req, res) => {

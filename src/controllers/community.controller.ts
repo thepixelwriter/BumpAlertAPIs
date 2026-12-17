@@ -20,7 +20,7 @@ const createPostSchema = z.object({
 
 interface CommunityPostRow {
   id: string;
-  author_name: string;
+  author_username: string;
   caption: string;
   latitude: number;
   longitude: number;
@@ -30,7 +30,7 @@ interface CommunityPostRow {
   created_at: string;
 }
 
-interface CommunityPostInsertRow extends Omit<CommunityPostRow, 'author_name'> {}
+interface CommunityPostInsertRow extends Omit<CommunityPostRow, 'author_username'> {}
 
 export function approximateCommunityCoordinates(latitude: number, longitude: number): {
   latitude: number;
@@ -50,7 +50,7 @@ export function roundCommunityEventTimestamp(timestamp: number): number {
 function serializePost(row: CommunityPostRow) {
   return {
     id: row.id,
-    authorName: row.author_name,
+    authorUsername: row.author_username,
     caption: row.caption,
     latitude: row.latitude,
     longitude: row.longitude,
@@ -66,7 +66,7 @@ export async function listCommunityPosts(req: AuthenticatedRequest, res: Respons
   const offset = (query.page - 1) * query.limit;
   const [postsResult, countResult] = await Promise.all([
     pool.query<CommunityPostRow>(
-      `SELECT p.id, u.name AS author_name, p.caption, p.latitude, p.longitude,
+      `SELECT p.id, u.username AS author_username, p.caption, p.latitude, p.longitude,
               p.timestamp, p.severity, p.g_force, p.created_at
        FROM community_posts p
        JOIN users u ON u.id = p.user_id
@@ -132,6 +132,6 @@ export async function createCommunityPost(req: AuthenticatedRequest, res: Respon
   }
 
   res.status(201).json({
-    post: serializePost({ ...row, author_name: user.name }),
+    post: serializePost({ ...row, author_username: user.username }),
   });
 }

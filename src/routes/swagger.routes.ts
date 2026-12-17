@@ -32,29 +32,44 @@ const openApiDocument = {
         requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/RegisterRequest' } } } },
         responses: {
           '201': { description: 'Account created', content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthResponse' } } } },
-          '409': { description: 'Email is already registered' },
+          '409': { description: 'Email or username is already registered' },
         },
       },
     },
     '/api/auth/login': {
       post: {
         tags: ['Authentication'],
-        summary: 'Log in with email and password',
+        summary: 'Log in with username or email and password',
         requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/LoginRequest' } } } },
         responses: {
           '200': { description: 'Authenticated session', content: { 'application/json': { schema: { $ref: '#/components/schemas/AuthResponse' } } } },
           '401': { description: 'Invalid credentials' },
         },
       },
-      '/api/auth/session': {
-        get: {
-          tags: ['Authentication'],
-          summary: 'Validate the current login session',
-          security: [{ bearerAuth: [] }],
-          responses: {
-            '200': { description: 'Session is valid' },
-            '401': { description: 'Session is expired or was invalidated after a password change' },
-          },
+    },
+    '/api/auth/session': {
+      get: {
+        tags: ['Authentication'],
+        summary: 'Validate the current login session',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': { description: 'Session is valid' },
+          '401': { description: 'Session is expired or was invalidated after a password change' },
+        },
+      },
+    },
+    '/api/auth/username': {
+      patch: {
+        tags: ['Authentication'],
+        summary: 'Change the authenticated account username',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/UsernameUpdateRequest' } } },
+        },
+        responses: {
+          '200': { description: 'Username updated' },
+          '409': { description: 'Username is already taken' },
         },
       },
     },
@@ -172,13 +187,14 @@ const openApiDocument = {
       bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
     },
     schemas: {
-      RegisterRequest: { type: 'object', required: ['name', 'email', 'password'], properties: { name: { type: 'string', minLength: 2, maxLength: 100 }, email: { type: 'string', format: 'email' }, password: { type: 'string', minLength: 8, maxLength: 128, format: 'password' } } },
-      LoginRequest: { type: 'object', required: ['email', 'password'], properties: { email: { type: 'string', format: 'email' }, password: { type: 'string', format: 'password' } } },
+      RegisterRequest: { type: 'object', required: ['name', 'username', 'email', 'password'], properties: { name: { type: 'string', minLength: 2, maxLength: 100 }, username: { type: 'string', minLength: 3, maxLength: 30, pattern: '^[A-Za-z0-9._]+$' }, email: { type: 'string', format: 'email' }, password: { type: 'string', minLength: 8, maxLength: 128, format: 'password' } } },
+      LoginRequest: { type: 'object', required: ['identifier', 'password'], properties: { identifier: { type: 'string', description: 'Username, @username, or email address.' }, email: { type: 'string', format: 'email', deprecated: true }, password: { type: 'string', format: 'password' } } },
+      UsernameUpdateRequest: { type: 'object', required: ['username'], properties: { username: { type: 'string', minLength: 3, maxLength: 30, pattern: '^[A-Za-z0-9._]+$' } } },
       GoogleLoginRequest: { type: 'object', required: ['credential'], properties: { credential: { type: 'string' }, name: { type: 'string' }, email: { type: 'string', format: 'email' }, avatarUrl: { type: 'string', format: 'uri' } } },
       ForgotPasswordRequest: { type: 'object', required: ['email'], properties: { email: { type: 'string', format: 'email' } } },
       ResetPasswordRequest: { type: 'object', required: ['token', 'password'], properties: { token: { type: 'string' }, password: { type: 'string', minLength: 8, maxLength: 128, format: 'password' } } },
       AuthResponse: { type: 'object', properties: { token: { type: 'string' }, user: { $ref: '#/components/schemas/User' } } },
-      User: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string', format: 'email' }, provider: { type: 'string' }, googleId: { type: 'string', nullable: true }, avatarUrl: { type: 'string', nullable: true } } },
+      User: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, username: { type: 'string' }, email: { type: 'string', format: 'email' }, provider: { type: 'string' }, googleId: { type: 'string', nullable: true }, avatarUrl: { type: 'string', nullable: true } } },
       ReportStatus: { type: 'string', enum: ['pending', 'confirmed', 'dismissed', 'submitted'] },
       ReportSubmission: { type: 'object', required: ['submittedAt', 'hazards'], properties: { deviceId: { type: 'string' }, submittedAt: { type: 'integer' }, hazards: { type: 'array', minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/Hazard' } } } },
       Hazard: { type: 'object', required: ['latitude', 'longitude', 'timestamp', 'severity'], properties: { latitude: { type: 'number', minimum: -90, maximum: 90 }, longitude: { type: 'number', minimum: -180, maximum: 180 }, timestamp: { type: 'integer' }, severity: { type: 'string', enum: ['moderate', 'severe', 'alarming'] }, gForce: { type: 'number', minimum: 0, maximum: 20 } } },

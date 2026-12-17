@@ -16,6 +16,7 @@ This is the backend API for BumpAlert. It handles user authentication, password 
 ## Features
 
 - User registration and login
+- Unique public usernames with username-or-email sign-in
 - Password reset flow
 - Google sign-in support
 - Secure JWT-based auth
@@ -109,6 +110,7 @@ https://api.bumpalert.thepixelwriter.com/api/swagger.json
 
 - `POST /api/auth/register`
 - `POST /api/auth/login`
+- `PATCH /api/auth/username` (authenticated)
 - `POST /api/auth/google`
 - `POST /api/auth/forgot-password`
 - `POST /api/auth/reset-password`
@@ -126,7 +128,7 @@ All report routes require a bearer token.
 ### Community
 
 - `GET /api/community/feed` returns public community posts.
-- `POST /api/community/posts` requires a bearer token. The account display name is public on the post; coordinates are rounded to three decimal places and event times to 15-minute intervals before storage. Each account is limited to 25 posts per hour.
+- `POST /api/community/posts` requires a bearer token. The account's unique username is public on the post; coordinates are rounded to three decimal places and event times to 15-minute intervals before storage. Each account is limited to 25 posts per hour.
 
 ## Security notes
 

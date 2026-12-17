@@ -28,7 +28,7 @@ describe('requireAuth', () => {
             return statement;
           },
           async all<T>() {
-            return { results: [{ password_hash: currentPasswordHash } as T] };
+            return { results: [{ password_hash: currentPasswordHash, username: 'roaduser1' } as T] };
           },
         };
         return statement;
@@ -55,6 +55,7 @@ describe('requireAuth', () => {
 
     expect(next).toHaveBeenCalledWith();
     expect(request.user?.id).toBe('user-1');
+    expect(request.user?.username).toBe('roaduser1');
   });
 
   it('rejects a token issued before the account password changed', async () => {

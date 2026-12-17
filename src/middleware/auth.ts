@@ -9,6 +9,7 @@ export interface AuthenticatedUser {
   id: string;
   email: string;
   name: string;
+  username: string;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -32,12 +33,12 @@ export const requireAuth = asyncHandler(async (request: Request, _res: Response,
     }
     throw error;
   }
-  const userResult = await pool.query<{ password_hash: string | null }>(
-    'SELECT password_hash FROM users WHERE id = $1',
+  const userResult = await pool.query<{ password_hash: string | null; username: string }>(
+    'SELECT password_hash, username FROM users WHERE id = $1',
     [payload.userId],
   );
   const user = userResult.rows[0];
-  if (!user || payload.passwordVersion !== getPasswordVersion(user.password_hash)) {
+  if (!user || !user.username || payload.passwordVersion !== getPasswordVersion(user.password_hash)) {
     throw new ApiError(401, 'Your session is no longer valid. Sign in again.');
   }
 
@@ -45,6 +46,7 @@ export const requireAuth = asyncHandler(async (request: Request, _res: Response,
     id: payload.userId,
     email: payload.email,
     name: payload.name,
+    username: user.username,
   };
 
   next();
