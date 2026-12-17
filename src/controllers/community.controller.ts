@@ -1,8 +1,13 @@
 import type { Response } from 'express';
+import { Buffer } from 'node:buffer';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { pool } from '../db/sqlite';
 import { ApiError } from '../middleware/error-handler';
 import type { AuthenticatedRequest } from '../middleware/auth';
+
+const MAX_COMMUNITY_PHOTO_BYTES = 768 * 1024;
+const MAX_COMMUNITY_PHOTO_DATA_URL_LENGTH = 1_100_000;
 
 const feedQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
@@ -16,6 +21,7 @@ const createPostSchema = z.object({
   timestamp: z.number().int().positive(),
   severity: z.enum(['moderate', 'severe', 'alarming']),
   gForce: z.number().min(0).max(20),
+  photoDataUrl: z.string().optional(),
 });
 
 interface CommunityPostRow {
@@ -27,6 +33,7 @@ interface CommunityPostRow {
   timestamp: number;
   severity: 'moderate' | 'severe' | 'alarming';
   g_force: number;
+  photo_key: string | null;
   created_at: string;
 }
 
@@ -57,8 +64,54 @@ function serializePost(row: CommunityPostRow) {
     timestamp: row.timestamp,
     severity: row.severity,
     gForce: row.g_force,
+    photoKey: row.photo_key,
     createdAt: row.created_at,
   };
+}
+
+interface DecodedCommunityPhoto {
+  bytes: Uint8Array;
+  contentType: string;
+  extension: string;
+}
+
+export function decodeCommunityPhoto(dataUrl: string): DecodedCommunityPhoto {
+  if (dataUrl.length > MAX_COMMUNITY_PHOTO_DATA_URL_LENGTH) {
+    throw new ApiError(413, 'Photos must be smaller than 768 KiB after compression.');
+  }
+
+  const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl);
+  if (!match || match[2].length % 4 !== 0) {
+    throw new ApiError(400, 'Upload a valid JPEG, PNG, or WebP photo.');
+  }
+
+  let binary: string;
+  try {
+    binary = atob(match[2]);
+  } catch {
+    throw new ApiError(400, 'Upload a valid JPEG, PNG, or WebP photo.');
+  }
+  if (binary.length === 0) {
+    throw new ApiError(400, 'The selected photo is empty.');
+  }
+  if (binary.length > MAX_COMMUNITY_PHOTO_BYTES) {
+    throw new ApiError(413, 'Photos must be smaller than 768 KiB after compression.');
+  }
+
+  const format = match[1];
+  return {
+    bytes: Uint8Array.from(binary, (character) => character.charCodeAt(0)),
+    contentType: `image/${format}`,
+    extension: format === 'jpeg' ? 'jpg' : format,
+  };
+}
+
+async function removeUploadedPhoto(bucket: R2Bucket, photoKey: string): Promise<void> {
+  try {
+    await bucket.delete(`community/${photoKey}`);
+  } catch (error) {
+    console.error('BumpAlert: failed to remove an orphaned community photo', error);
+  }
 }
 
 export async function listCommunityPosts(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -67,7 +120,7 @@ export async function listCommunityPosts(req: AuthenticatedRequest, res: Respons
   const [postsResult, countResult] = await Promise.all([
     pool.query<CommunityPostRow>(
       `SELECT p.id, u.username AS author_username, p.caption, p.latitude, p.longitude,
-              p.timestamp, p.severity, p.g_force, p.created_at
+              p.timestamp, p.severity, p.g_force, p.photo_key, p.created_at
        FROM community_posts p
        JOIN users u ON u.id = p.user_id
        ORDER BY p.created_at DESC, p.id DESC
@@ -90,6 +143,26 @@ export async function listCommunityPosts(req: AuthenticatedRequest, res: Respons
   });
 }
 
+export async function readCommunityPhoto(req: AuthenticatedRequest, res: Response): Promise<void> {
+  const photoKey = z.string()
+    .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/i)
+    .parse(req.params.photoKey);
+  const bucket = req.app.locals.communityImages as R2Bucket | undefined;
+  if (!bucket) {
+    throw new ApiError(503, 'Community photo storage is not configured.');
+  }
+
+  const image = await bucket.get(`community/${photoKey}`);
+  if (!image) {
+    throw new ApiError(404, 'Photo not found.');
+  }
+
+  res.setHeader('Content-Type', image.httpMetadata?.contentType ?? 'application/octet-stream');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.status(200).send(Buffer.from(await image.arrayBuffer()));
+}
+
 export async function createCommunityPost(req: AuthenticatedRequest, res: Response): Promise<void> {
   const payload = createPostSchema.parse(req.body);
   const user = req.user;
@@ -110,24 +183,51 @@ export async function createCommunityPost(req: AuthenticatedRequest, res: Respon
     throw new ApiError(429, 'You have reached the hourly community posting limit.');
   }
 
+  const photo = payload.photoDataUrl ? decodeCommunityPhoto(payload.photoDataUrl) : null;
+  const photoKey = photo ? `${randomUUID()}.${photo.extension}` : null;
+  const bucket = req.app.locals.communityImages as R2Bucket | undefined;
+  if (photo && !bucket) {
+    throw new ApiError(503, 'Community photo storage is not configured.');
+  }
+  if (photo && bucket && photoKey) {
+    await bucket.put(`community/${photoKey}`, photo.bytes, {
+      httpMetadata: {
+        contentType: photo.contentType,
+        cacheControl: 'public, max-age=31536000, immutable',
+      },
+    });
+  }
+
   const coordinates = approximateCommunityCoordinates(payload.latitude, payload.longitude);
-  const result = await pool.query<CommunityPostInsertRow>(
-    `INSERT INTO community_posts (user_id, caption, latitude, longitude, timestamp, severity, g_force)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
-     RETURNING id, caption, latitude, longitude, timestamp, severity, g_force, created_at`,
-    [
-      user.id,
-      payload.caption,
-      coordinates.latitude,
-      coordinates.longitude,
-      roundCommunityEventTimestamp(payload.timestamp),
-      payload.severity,
-      payload.gForce,
-    ],
-  );
+  let result: { rows: CommunityPostInsertRow[] };
+  try {
+    result = await pool.query<CommunityPostInsertRow>(
+      `INSERT INTO community_posts (user_id, caption, latitude, longitude, timestamp, severity, g_force, photo_key)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING id, caption, latitude, longitude, timestamp, severity, g_force, photo_key, created_at`,
+      [
+        user.id,
+        payload.caption,
+        coordinates.latitude,
+        coordinates.longitude,
+        roundCommunityEventTimestamp(payload.timestamp),
+        payload.severity,
+        payload.gForce,
+        photoKey,
+      ],
+    );
+  } catch (error) {
+    if (bucket && photoKey) {
+      await removeUploadedPhoto(bucket, photoKey);
+    }
+    throw error;
+  }
 
   const row = result.rows[0];
   if (!row) {
+    if (bucket && photoKey) {
+      await removeUploadedPhoto(bucket, photoKey);
+    }
     throw new Error('Community post was not returned after insert.');
   }
 

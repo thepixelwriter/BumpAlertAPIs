@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { approximateCommunityCoordinates, roundCommunityEventTimestamp } from './community.controller';
+import { approximateCommunityCoordinates, decodeCommunityPhoto, roundCommunityEventTimestamp } from './community.controller';
+
+describe('decodeCommunityPhoto', () => {
+  it('decodes supported compressed photo data URLs', () => {
+    const photo = decodeCommunityPhoto('data:image/jpeg;base64,ZmFrZQ==');
+
+    expect(photo.contentType).toBe('image/jpeg');
+    expect(photo.extension).toBe('jpg');
+    expect(Array.from(photo.bytes)).toEqual([102, 97, 107, 101]);
+  });
+
+  it('rejects unsupported image formats', () => {
+    expect(() => decodeCommunityPhoto('data:image/svg+xml;base64,PHN2Zz4=')).toThrow('valid JPEG, PNG, or WebP');
+  });
+
+  it('rejects data URLs that exceed the compressed photo limit', () => {
+    expect(() => decodeCommunityPhoto(`data:image/jpeg;base64,${'A'.repeat(1_100_000)}`))
+      .toThrow('smaller than 768 KiB');
+  });
+});
 
 describe('approximateCommunityCoordinates', () => {
   it('rounds coordinates to three decimal places before public storage', () => {

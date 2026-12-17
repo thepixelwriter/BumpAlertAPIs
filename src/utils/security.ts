@@ -8,6 +8,7 @@ export interface JwtUserPayload {
   email: string;
   name: string;
   passwordVersion: string;
+  sessionId?: string;
 }
 
 export function getPasswordVersion(passwordHash: string | null | undefined): string {
@@ -15,7 +16,7 @@ export function getPasswordVersion(passwordHash: string | null | undefined): str
 }
 
 export function signToken(payload: JwtUserPayload): string {
-  return jwt.sign(payload, env.jwtSecret as jwt.Secret, { expiresIn: env.jwtExpiresIn as jwt.SignOptions['expiresIn'] });
+  return jwt.sign(payload, env.jwtSecret as jwt.Secret);
 }
 
 export function verifyToken(token: string): JwtUserPayload {

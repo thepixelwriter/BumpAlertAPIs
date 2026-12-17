@@ -27,6 +27,8 @@ const loginSchema = z.object({
 });
 
 const usernameUpdateSchema = z.object({ username: usernameSchema });
+const usernameAvailabilitySchema = z.object({ username: usernameSchema });
+const MAX_USERNAME_CHANGES = 2;
 
 const forgotPasswordSchema = z.object({
   email: z.string().trim().email(),
@@ -89,6 +91,19 @@ function toUserResponse(user: AuthUserRow) {
   };
 }
 
+async function createAuthResponse(user: AuthUserRow) {
+  const sessionId = randomUUID();
+  await pool.query('INSERT INTO auth_sessions (id, user_id) VALUES ($1, $2)', [sessionId, user.id]);
+  const token = signToken({
+    userId: user.id,
+    email: user.email,
+    name: user.name,
+    passwordVersion: getPasswordVersion(user.password_hash),
+    sessionId,
+  });
+  return { token, user: toUserResponse(user) };
+}
+
 router.post('/register', asyncHandler(async (req, res) => {
   const payload = registerSchema.parse(req.body);
   const username = payload.username ?? await createAvailableUsername(payload.name);
@@ -120,14 +135,7 @@ router.post('/register', asyncHandler(async (req, res) => {
   if (!user) {
     throw new Error('The new account was not returned after registration.');
   }
-  const token = signToken({
-    userId: user.id,
-    email: user.email,
-    name: user.name,
-    passwordVersion: getPasswordVersion(user.password_hash),
-  });
-
-  res.status(201).json({ token, user: toUserResponse(user) });
+  res.status(201).json(await createAuthResponse(user));
 }));
 
 router.post('/login', asyncHandler(async (req, res) => {
@@ -149,13 +157,7 @@ router.post('/login', asyncHandler(async (req, res) => {
     throw new ApiError(401, 'Invalid username/email or password');
   }
 
-  const token = signToken({
-    userId: user.id,
-    email: user.email,
-    name: user.name,
-    passwordVersion: getPasswordVersion(user.password_hash),
-  });
-  res.json({ token, user: toUserResponse(user) });
+  res.json(await createAuthResponse(user));
 }));
 
 router.post('/google', asyncHandler(async (req, res) => {
@@ -206,13 +208,47 @@ router.post('/google', asyncHandler(async (req, res) => {
   if (!user) {
     throw new Error('The Google account was not returned after authentication.');
   }
-  const token = signToken({
-    userId: user.id,
-    email: user.email,
-    name: user.name,
-    passwordVersion: getPasswordVersion(user.password_hash),
+  res.json(await createAuthResponse(user));
+}));
+
+router.post('/logout', requireAuth, asyncHandler(async (req, res) => {
+  const user = (req as AuthenticatedRequest).user;
+  if (user?.sessionId) {
+    await pool.query(
+      `UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+      [user.sessionId, user.id],
+    );
+  }
+  res.status(204).end();
+}));
+
+router.get('/username-availability', requireAuth, asyncHandler(async (req, res) => {
+  const { username } = usernameAvailabilitySchema.parse(req.query);
+  const user = (req as AuthenticatedRequest).user;
+  if (!user) {
+    throw new ApiError(401, 'Authentication required');
+  }
+
+  const [accountResult, existing] = await Promise.all([
+    pool.query<{ username_changes_used: number }>(
+      'SELECT username_changes_used FROM users WHERE id = $1',
+      [user.id],
+    ),
+    pool.query<{ id: string }>(
+      'SELECT id FROM users WHERE username = $1 COLLATE NOCASE AND id != $2',
+      [username, user.id],
+    ),
+  ]);
+  const account = accountResult.rows[0];
+  if (!account) {
+    throw new ApiError(404, 'Account not found.');
+  }
+
+  res.json({
+    available: existing.rows.length === 0,
+    remainingChanges: Math.max(0, MAX_USERNAME_CHANGES - account.username_changes_used),
   });
-  res.json({ token, user: toUserResponse(user) });
 }));
 
 router.patch('/username', requireAuth, asyncHandler(async (req, res) => {
@@ -223,6 +259,22 @@ router.patch('/username', requireAuth, asyncHandler(async (req, res) => {
     throw new ApiError(401, 'Authentication required');
   }
 
+  if (payload.username === user.username) {
+    const account = await pool.query<{ username_changes_used: number }>(
+      'SELECT username_changes_used FROM users WHERE id = $1',
+      [user.id],
+    );
+    const row = account.rows[0];
+    if (!row) {
+      throw new ApiError(404, 'Account not found.');
+    }
+    res.json({
+      username: user.username,
+      remainingChanges: Math.max(0, MAX_USERNAME_CHANGES - row.username_changes_used),
+    });
+    return;
+  }
+
   const existing = await pool.query<{ id: string }>(
     'SELECT id FROM users WHERE username = $1 COLLATE NOCASE AND id != $2',
     [payload.username, user.id],
@@ -231,17 +283,28 @@ router.patch('/username', requireAuth, asyncHandler(async (req, res) => {
     throw new ApiError(409, 'That username is already taken.');
   }
 
-  const result = await pool.query<{ username: string }>(
-    `UPDATE users SET username = $1, updated_at = CURRENT_TIMESTAMP
-     WHERE id = $2
-     RETURNING username`,
-    [payload.username, user.id],
+  const result = await pool.query<{ username: string; username_changes_used: number }>(
+    `UPDATE users
+     SET username = $1, username_changes_used = username_changes_used + 1, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2 AND username_changes_used < $3
+     RETURNING username, username_changes_used`,
+    [payload.username, user.id, MAX_USERNAME_CHANGES],
   );
   const updatedUser = result.rows[0];
   if (!updatedUser) {
-    throw new ApiError(404, 'Account not found.');
+    const account = await pool.query<{ username_changes_used: number }>(
+      'SELECT username_changes_used FROM users WHERE id = $1',
+      [user.id],
+    );
+    if (!account.rows[0]) {
+      throw new ApiError(404, 'Account not found.');
+    }
+    throw new ApiError(409, 'You can change your username only two times.');
   }
-  res.json({ username: updatedUser.username });
+  res.json({
+    username: updatedUser.username,
+    remainingChanges: Math.max(0, MAX_USERNAME_CHANGES - updatedUser.username_changes_used),
+  });
 }));
 
 router.post('/forgot-password', asyncHandler(async (req, res) => {
@@ -342,6 +405,10 @@ router.post('/reset-password', asyncHandler(async (req, res) => {
   const passwordHash = hashPassword(payload.password);
 
   await pool.query('UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [passwordHash, userId]);
+  await pool.query(
+    'UPDATE auth_sessions SET revoked_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND revoked_at IS NULL',
+    [userId],
+  );
   await pool.query('UPDATE password_resets SET used_at = CURRENT_TIMESTAMP WHERE user_id = $1 AND used_at IS NULL', [userId]);
 
   res.json({ message: 'Password updated successfully' });

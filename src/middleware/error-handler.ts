@@ -30,7 +30,7 @@ function isPayloadTooLargeError(err: unknown): boolean {
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
   if (isPayloadTooLargeError(err)) {
-    res.status(413).json({ error: 'Request body exceeds the 64 KiB limit' });
+    res.status(413).json({ error: 'Request body exceeds the 2 MiB limit' });
     return;
   }
   if (isValidationError(err)) {

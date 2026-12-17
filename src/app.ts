@@ -52,7 +52,7 @@ export function createApp(): express.Express {
 
     next();
   });
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   app.use('/api/health', healthRouter);
   app.use('/api/swagger', swaggerRouter);

@@ -32,6 +32,12 @@
     "EMAIL_FROM_NAME": "BumpAlert",
     "GOOGLE_CLIENT_ID": "288699491060-dpqs0qkivrqa7d4dlka4s8slgkbu7koj.apps.googleusercontent.com"
   },
+  "r2_buckets": [
+    {
+      "binding": "COMMUNITY_IMAGES",
+      "bucket_name": "bumpalert-community-images"
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",

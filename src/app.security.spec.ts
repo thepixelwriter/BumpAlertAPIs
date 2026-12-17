@@ -51,7 +51,7 @@ describe('API request security middleware', () => {
     const response = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data: 'x'.repeat(70 * 1024) }),
+      body: JSON.stringify({ data: 'x'.repeat(2 * 1024 * 1024 + 1) }),
     });
     expect(response.status).toBe(413);
   });

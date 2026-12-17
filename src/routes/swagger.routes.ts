@@ -57,6 +57,14 @@ const openApiDocument = {
           '401': { description: 'Session is expired or was invalidated after a password change' },
         },
       },
+      '/api/auth/logout': {
+        post: {
+          tags: ['Authentication'],
+          summary: 'Revoke the current device session',
+          security: [{ bearerAuth: [] }],
+          responses: { '204': { description: 'Session revoked' }, '401': { description: 'Authentication required' } },
+        },
+      },
     },
     '/api/auth/username': {
       patch: {
@@ -68,8 +76,20 @@ const openApiDocument = {
           content: { 'application/json': { schema: { $ref: '#/components/schemas/UsernameUpdateRequest' } } },
         },
         responses: {
-          '200': { description: 'Username updated' },
-          '409': { description: 'Username is already taken' },
+          '200': { description: 'Username updated; each account may change its username twice' },
+          '409': { description: 'Username is taken or the two-change limit has been reached' },
+        },
+      },
+    },
+    '/api/auth/username-availability': {
+      get: {
+        tags: ['Authentication'],
+        summary: 'Check whether a username is available and get remaining changes',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: 'username', in: 'query', required: true, schema: { type: 'string', minLength: 3, maxLength: 30, pattern: '^[A-Za-z0-9._]+$' } }],
+        responses: {
+          '200': { description: 'Username availability and account change allowance' },
+          '401': { description: 'Authentication required' },
         },
       },
     },
@@ -148,6 +168,14 @@ const openApiDocument = {
           '429': { description: 'Hourly posting limit reached' },
         },
       },
+      '/api/community/images/{photoKey}': {
+        get: {
+          tags: ['Community'],
+          summary: 'Get a public image attached to a community post',
+          parameters: [{ name: 'photoKey', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { '200': { description: 'Community photo' }, '404': { description: 'Photo not found' } },
+        },
+      },
     },
     '/api/reports/nearby': {
       get: {
@@ -209,6 +237,7 @@ const openApiDocument = {
           timestamp: { type: 'integer', description: 'Rounded down to a 15-minute interval before storage.' },
           severity: { type: 'string', enum: ['moderate', 'severe', 'alarming'] },
           gForce: { type: 'number', minimum: 0, maximum: 20 },
+          photoDataUrl: { type: 'string', description: 'Optional JPEG, PNG, or WebP data URL, compressed to at most 768 KiB.' },
         },
       },
     },
