@@ -20,6 +20,7 @@ This is the backend API for BumpAlert. It handles user authentication, password 
 - Google sign-in support
 - Secure JWT-based auth
 - User-scoped road anomaly storage
+- Public community anomaly feed with authenticated posting
 - Report listing and status updates
 - SQLite storage through Cloudflare D1
 
@@ -121,6 +122,11 @@ All report routes require a bearer token.
 - `GET /api/reports/nearby`
 - `GET /api/reports/:id`
 - `PATCH /api/reports/:id/status`
+
+### Community
+
+- `GET /api/community/feed` returns public community posts.
+- `POST /api/community/posts` requires a bearer token. The account display name is public on the post; coordinates are rounded to three decimal places and event times to 15-minute intervals before storage. Each account is limited to 25 posts per hour.
 
 ## Security notes
 

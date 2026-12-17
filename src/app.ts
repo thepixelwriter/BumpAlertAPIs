@@ -6,6 +6,7 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler';
 import { healthRouter } from './routes/health.routes';
 import { authRouter } from './routes/auth.routes';
 import { reportRouter } from './routes/report.routes';
+import { communityRouter } from './routes/community.routes';
 import { swaggerJsonRouter, swaggerRouter } from './routes/swagger.routes';
 
 export function createApp(): express.Express {
@@ -58,6 +59,7 @@ export function createApp(): express.Express {
   app.use('/api/swagger.json', swaggerJsonRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/reports', reportRouter);
+  app.use('/api/community', communityRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

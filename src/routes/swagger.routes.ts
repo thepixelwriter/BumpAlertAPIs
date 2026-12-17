@@ -15,6 +15,7 @@ const openApiDocument = {
     { name: 'Health', description: 'Service status' },
     { name: 'Authentication', description: 'Account and session operations' },
     { name: 'Reports', description: 'User-scoped road anomaly reports' },
+    { name: 'Community', description: 'Public road anomaly feed and authenticated posts' },
   ],
   paths: {
     '/api/health': {
@@ -104,6 +105,35 @@ const openApiDocument = {
         responses: { '201': { description: 'Reports created' }, '401': { description: 'Authentication required' } },
       },
     },
+    '/api/community/feed': {
+      get: {
+        tags: ['Community'],
+        summary: 'List public community road-anomaly posts',
+        parameters: [
+          { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
+        ],
+        responses: {
+          '200': { description: 'Public posts with approximate coordinates and rounded event times' },
+        },
+      },
+    },
+    '/api/community/posts': {
+      post: {
+        tags: ['Community'],
+        summary: 'Publish an anomaly to the community feed',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/CommunityPostRequest' } } },
+        },
+        responses: {
+          '201': { description: 'Post published with approximate coordinates' },
+          '401': { description: 'Authentication required' },
+          '429': { description: 'Hourly posting limit reached' },
+        },
+      },
+    },
     '/api/reports/nearby': {
       get: {
         tags: ['Reports'],
@@ -153,6 +183,18 @@ const openApiDocument = {
       ReportSubmission: { type: 'object', required: ['submittedAt', 'hazards'], properties: { deviceId: { type: 'string' }, submittedAt: { type: 'integer' }, hazards: { type: 'array', minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/Hazard' } } } },
       Hazard: { type: 'object', required: ['latitude', 'longitude', 'timestamp', 'severity'], properties: { latitude: { type: 'number', minimum: -90, maximum: 90 }, longitude: { type: 'number', minimum: -180, maximum: 180 }, timestamp: { type: 'integer' }, severity: { type: 'string', enum: ['moderate', 'severe', 'alarming'] }, gForce: { type: 'number', minimum: 0, maximum: 20 } } },
       StatusUpdateRequest: { type: 'object', required: ['status'], properties: { status: { $ref: '#/components/schemas/ReportStatus' } } },
+      CommunityPostRequest: {
+        type: 'object',
+        required: ['latitude', 'longitude', 'timestamp', 'severity', 'gForce'],
+        properties: {
+          caption: { type: 'string', maxLength: 280 },
+          latitude: { type: 'number', minimum: -90, maximum: 90, description: 'Rounded to three decimal places before storage.' },
+          longitude: { type: 'number', minimum: -180, maximum: 180, description: 'Rounded to three decimal places before storage.' },
+          timestamp: { type: 'integer', description: 'Rounded down to a 15-minute interval before storage.' },
+          severity: { type: 'string', enum: ['moderate', 'severe', 'alarming'] },
+          gForce: { type: 'number', minimum: 0, maximum: 20 },
+        },
+      },
     },
   },
 };
