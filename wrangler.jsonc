@@ -29,7 +29,7 @@
     "PORT": "3000",
     "RESET_URL": "https://bumpalert.thepixelwriter.com/reset-password",
     "EMAIL_FROM": "noreply@thepixelwriter.com",
-    "EMAIL_FROM_NAME": "BumpAlert",
+    "EMAIL_FROM_NAME": "Ruttly",
     "GOOGLE_CLIENT_ID": "288699491060-dpqs0qkivrqa7d4dlka4s8slgkbu7koj.apps.googleusercontent.com"
   },
   "r2_buckets": [

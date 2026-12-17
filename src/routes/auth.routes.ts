@@ -365,9 +365,9 @@ router.post('/forgot-password', asyncHandler(async (req, res) => {
       body: JSON.stringify({
         from: `${emailFromName} <${emailFrom}>`,
         to: [payload.email.toLowerCase()],
-        subject: 'Reset your BumpAlert password',
-        text: `Use this link to reset your BumpAlert password: ${resetLinkValue}\n\nThis link expires in one hour. If you did not request this, you can ignore this email.`,
-        html: `<p>We received a request to reset your BumpAlert password.</p><p><a href="${resetLinkValue}">Reset your password</a></p><p>This link expires in one hour. If you did not request this, you can ignore this email.</p>`,
+        subject: 'Reset your Ruttly password',
+        text: `Use this link to reset your Ruttly password: ${resetLinkValue}\n\nThis link expires in one hour. If you did not request this, you can ignore this email.`,
+        html: `<p>We received a request to reset your Ruttly password.</p><p><a href="${resetLinkValue}">Reset your password</a></p><p>This link expires in one hour. If you did not request this, you can ignore this email.</p>`,
       }),
     });
     if (!response.ok) {

@@ -3,9 +3,9 @@ import { Router } from 'express';
 const openApiDocument = {
   openapi: '3.0.3',
   info: {
-    title: 'BumpAlert API',
+    title: 'Ruttly API',
     version: '0.1.0',
-    description: 'Authentication and road anomaly reporting API for BumpAlert.',
+    description: 'Authentication and road anomaly reporting API for Ruttly.',
   },
   servers: [
     { url: 'https://api.bumpalert.thepixelwriter.com', description: 'Production' },
@@ -232,6 +232,7 @@ const openApiDocument = {
         required: ['latitude', 'longitude', 'timestamp', 'severity', 'gForce'],
         properties: {
           caption: { type: 'string', maxLength: 280 },
+          category: { type: 'string', enum: ['pothole', 'rough-road', 'speed-bump', 'debris', 'flooding', 'other'], default: 'other' },
           latitude: { type: 'number', minimum: -90, maximum: 90, description: 'Rounded to three decimal places before storage.' },
           longitude: { type: 'number', minimum: -180, maximum: 180, description: 'Rounded to three decimal places before storage.' },
           timestamp: { type: 'integer', description: 'Rounded down to a 15-minute interval before storage.' },
@@ -249,7 +250,7 @@ const swaggerHtml = `<!doctype html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>BumpAlert API</title>
+    <title>Ruttly API</title>
     <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
   </head>
   <body>

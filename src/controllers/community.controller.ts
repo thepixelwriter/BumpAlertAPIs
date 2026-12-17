@@ -8,6 +8,7 @@ import type { AuthenticatedRequest } from '../middleware/auth';
 
 const MAX_COMMUNITY_PHOTO_BYTES = 768 * 1024;
 const MAX_COMMUNITY_PHOTO_DATA_URL_LENGTH = 1_100_000;
+const communityCategories = ['pothole', 'rough-road', 'speed-bump', 'debris', 'flooding', 'other'] as const;
 
 const feedQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
@@ -16,6 +17,7 @@ const feedQuerySchema = z.object({
 
 const createPostSchema = z.object({
   caption: z.string().trim().max(280).default(''),
+  category: z.enum(communityCategories).default('other'),
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
   timestamp: z.number().int().positive(),
@@ -28,6 +30,7 @@ interface CommunityPostRow {
   id: string;
   author_username: string;
   caption: string;
+  category: (typeof communityCategories)[number];
   latitude: number;
   longitude: number;
   timestamp: number;
@@ -59,6 +62,7 @@ function serializePost(row: CommunityPostRow) {
     id: row.id,
     authorUsername: row.author_username,
     caption: row.caption,
+    category: row.category,
     latitude: row.latitude,
     longitude: row.longitude,
     timestamp: row.timestamp,
@@ -119,7 +123,7 @@ export async function listCommunityPosts(req: AuthenticatedRequest, res: Respons
   const offset = (query.page - 1) * query.limit;
   const [postsResult, countResult] = await Promise.all([
     pool.query<CommunityPostRow>(
-      `SELECT p.id, u.username AS author_username, p.caption, p.latitude, p.longitude,
+      `SELECT p.id, u.username AS author_username, p.caption, p.category, p.latitude, p.longitude,
               p.timestamp, p.severity, p.g_force, p.photo_key, p.created_at
        FROM community_posts p
        JOIN users u ON u.id = p.user_id
@@ -202,9 +206,9 @@ export async function createCommunityPost(req: AuthenticatedRequest, res: Respon
   let result: { rows: CommunityPostInsertRow[] };
   try {
     result = await pool.query<CommunityPostInsertRow>(
-      `INSERT INTO community_posts (user_id, caption, latitude, longitude, timestamp, severity, g_force, photo_key)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING id, caption, latitude, longitude, timestamp, severity, g_force, photo_key, created_at`,
+      `INSERT INTO community_posts (user_id, caption, latitude, longitude, timestamp, severity, g_force, photo_key, category)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING id, caption, latitude, longitude, timestamp, severity, g_force, photo_key, category, created_at`,
       [
         user.id,
         payload.caption,
@@ -214,6 +218,7 @@ export async function createCommunityPost(req: AuthenticatedRequest, res: Respon
         payload.severity,
         payload.gForce,
         photoKey,
+        payload.category,
       ],
     );
   } catch (error) {

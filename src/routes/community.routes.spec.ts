@@ -93,6 +93,7 @@ describe('community photo storage', () => {
                   severity: parameters[5],
                   g_force: parameters[6],
                   photo_key: parameters[7],
+                  category: parameters[8],
                   created_at: '2026-12-17 10:00:00',
                 } as T],
               };
@@ -133,11 +134,13 @@ describe('community photo storage', () => {
         timestamp: Date.now(),
         severity: 'moderate',
         gForce: 2.1,
+        category: 'pothole',
         photoDataUrl: 'data:image/jpeg;base64,ZmFrZQ==',
       }),
     });
     expect(response.status).toBe(201);
-    const body = await response.json() as { post: { photoKey: string } };
+    const body = await response.json() as { post: { photoKey: string; category: string } };
+    expect(body.post.category).toBe('pothole');
     expect(uploadedKey).toBe(`community/${body.post.photoKey}`);
 
     const imageResponse = await fetch(`${baseUrl}/api/community/images/${body.post.photoKey}`);
@@ -145,5 +148,33 @@ describe('community photo storage', () => {
     expect(imageResponse.headers.get('content-type')).toBe('image/jpeg');
     expect(imageResponse.headers.get('cache-control')).toContain('immutable');
     expect(new TextDecoder().decode(await imageResponse.arrayBuffer())).toBe('fake');
+  });
+
+  it('defaults legacy community posts to the other hazard category', async () => {
+    const token = signToken({
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+      passwordVersion: getPasswordVersion(user.password_hash),
+    });
+    const response = await fetch(`${baseUrl}/api/community/posts`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        caption: 'Legacy road update',
+        latitude: 28.613927,
+        longitude: 77.209022,
+        timestamp: Date.now(),
+        severity: 'moderate',
+        gForce: 0,
+      }),
+    });
+
+    expect(response.status).toBe(201);
+    const body = await response.json() as { post: { category: string } };
+    expect(body.post.category).toBe('other');
   });
 });

@@ -1,6 +1,6 @@
-# BumpAlert Server
+# Ruttly API
 
-This is the backend API for BumpAlert. It handles user authentication, password reset, Google sign-in, and user-scoped anomaly reports.
+This is the backend API for Ruttly. It handles user authentication, password reset, Google sign-in, user-scoped anomaly reports, and public community posts.
 
 ## Tech stack
 

@@ -1,7 +1,7 @@
 {
   "name": "bumpalert-server",
   "version": "0.1.0",
-  "description": "Backend API for BumpAlert - collects and manages road hazard reports for civic agencies (PWD/NHAI).",
+  "description": "Backend API for Ruttly - authenticates users and manages road hazard reports and community posts.",
   "main": "dist/server.js",
   "private": true,
   "scripts": {
